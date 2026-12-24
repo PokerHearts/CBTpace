@@ -13,14 +13,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,10 +34,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,6 +55,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -62,6 +65,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,6 +77,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -81,10 +86,10 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        TimerRepository.loadConfig(this)
+        TimerRepository.loadAll(this)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                FlashTimerApp(
+                CBTpaceApp(
                     onKeepScreenOn = { keep ->
                         if (keep) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -101,19 +106,18 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun FlashTimerApp(
+fun CBTpaceApp(
     onKeepScreenOn: (Boolean) -> Unit,
     onBrightnessBoost: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val state by TimerRepository.state.collectAsState()
-    var showSettings by remember { mutableStateOf(false) }
+    val presets by TimerRepository.presets.collectAsState()
 
-    // Flash overlay state
+    var selectedTab by remember { mutableIntStateOf(0) }
     var isFlashing by remember { mutableStateOf(false) }
     var flashColor by remember { mutableStateOf(Color.Red) }
 
-    // Request notification permission on Android 13+
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -146,35 +150,118 @@ fun FlashTimerApp(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (showSettings) {
-            SettingsScreen(
-                config = state.config,
-                onSave = { newCfg ->
-                    TimerRepository.updateConfig(context, newCfg)
-                    showSettings = false
-                },
-                onCancel = { showSettings = false },
-                onTestAlert = { newCfg ->
-                    TimerRepository.updateConfig(context, newCfg)
-                    TimerService.sendAction(context, TimerService.ACTION_TEST_ALERT)
+        Scaffold(
+            topBar = {
+                Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "CBTpace",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF38BDF8)
+                            )
+                            if (state.isRunning && selectedTab != 0) {
+                                Spacer(Modifier.width(10.dp))
+                                Surface(
+                                    color = Color(0xFFEF5350).copy(alpha = 0.2f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        text = "LIVE • ${TimerService.formatMs(state.totalElapsedMs)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFEF5350),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        FilterChip(
+                            selected = state.config.displayMode == DisplayMode.STOPWATCH,
+                            onClick = {
+                                val next = if (state.config.displayMode == DisplayMode.COUNTDOWN)
+                                    DisplayMode.STOPWATCH else DisplayMode.COUNTDOWN
+                                TimerRepository.updateConfig(context, state.config.copy(displayMode = next))
+                            },
+                            label = {
+                                Text(
+                                    if (state.config.displayMode == DisplayMode.STOPWATCH) "↑ Count Up" else "↓ Count Down",
+                                    fontSize = 12.sp
+                                )
+                            }
+                        )
+                    }
+
+                    TabRow(selectedTabIndex = selectedTab) {
+                        Tab(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            text = { Text("⏱ Timer", fontWeight = FontWeight.SemiBold) }
+                        )
+                        Tab(
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            text = { Text("🎛 Setup", fontWeight = FontWeight.SemiBold) }
+                        )
+                        Tab(
+                            selected = selectedTab == 2,
+                            onClick = { selectedTab = 2 },
+                            text = { Text("⭐ Presets", fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
                 }
-            )
-        } else {
-            PracticeScreen(
-                state = state,
-                onOpenSettings = { showSettings = true },
-                onToggleDisplay = {
-                    val next = if (state.config.displayMode == DisplayMode.COUNTDOWN)
-                        DisplayMode.STOPWATCH else DisplayMode.COUNTDOWN
-                    TimerRepository.updateConfig(context, state.config.copy(displayMode = next))
-                },
-                onApplyPreset = { preset ->
-                    TimerRepository.updateConfig(context, preset)
+            }
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                when (selectedTab) {
+                    0 -> PracticeTab(state = state)
+                    1 -> SetupTab(
+                        config = state.config,
+                        onSave = { newCfg ->
+                            TimerRepository.updateConfig(context, newCfg)
+                        },
+                        onSaveAndGo = { newCfg ->
+                            TimerRepository.updateConfig(context, newCfg)
+                            selectedTab = 0
+                        },
+                        onTestAlert = { newCfg ->
+                            TimerRepository.updateConfig(context, newCfg)
+                            TimerService.sendAction(context, TimerService.ACTION_TEST_ALERT)
+                        },
+                        onSavePreset = { name, cfg ->
+                            TimerRepository.addPreset(context, name, cfg)
+                        }
+                    )
+                    2 -> PresetsTab(
+                        presets = presets,
+                        currentConfig = state.config,
+                        onSelectPreset = { preset ->
+                            TimerRepository.updateConfig(context, preset.config)
+                            selectedTab = 0
+                        },
+                        onSaveCurrentAsPreset = { name ->
+                            TimerRepository.addPreset(context, name, state.config)
+                        },
+                        onDeletePreset = { id ->
+                            TimerRepository.deletePreset(context, id)
+                        }
+                    )
                 }
-            )
+            }
         }
 
-        // Fullscreen Flash Overlay
         AnimatedVisibility(
             visible = isFlashing,
             enter = fadeIn(),
@@ -189,17 +276,10 @@ fun FlashTimerApp(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PracticeScreen(
-    state: TimerUiState,
-    onOpenSettings: () -> Unit,
-    onToggleDisplay: () -> Unit,
-    onApplyPreset: (TimerConfig) -> Unit
-) {
+fun PracticeTab(state: TimerUiState) {
     val context = LocalContext.current
     val cfg = state.config
-
     val isPureStopwatch = cfg.activeDurationMs <= 0L
 
     val mainTimeText = if (cfg.displayMode == DisplayMode.STOPWATCH || isPureStopwatch) {
@@ -219,7 +299,7 @@ fun PracticeScreen(
     val badgeColor = when (state.phase) {
         Phase.ACTIVE -> Color(0xFFEF5350)
         Phase.REST -> Color(0xFF66BB6A)
-        Phase.COMPLETED -> Color(0xFF42A5F5)
+        Phase.COMPLETED -> Color(0xFF38BDF8)
         Phase.IDLE -> Color(0xFF9E9E9E)
     }
 
@@ -229,263 +309,251 @@ fun PracticeScreen(
         (state.phaseElapsedMs.toFloat() / state.phaseDurationMs.toFloat()).coerceIn(0f, 1f)
     }
 
-    Scaffold { padding ->
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        // Active alert summary strip
+        val alertTags = buildList {
+            if (cfg.flashEnabled) add("Screen Flash")
+            if (cfg.backFlashEnabled) add("Back LED")
+            if (cfg.soundOption != SoundOption.NONE) add(cfg.soundOption.name.lowercase().replaceFirstChar { it.uppercase() })
+            if (cfg.vibrateEnabled) add("Vibrate")
+        }.joinToString(" • ").ifEmpty { "Silent" }
+
+        Text(
+            text = "Alerts: $alertTags",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        // Center Clock & Pace Summary
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // Top Bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                color = badgeColor.copy(alpha = 0.2f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, badgeColor)
             ) {
                 Text(
-                    text = "FlashTimer",
-                    fontSize = 22.sp,
+                    text = phaseBadgeText,
+                    color = badgeColor,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = mainTimeText,
+                fontSize = 72.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = (-2).sp
+            )
+
+            if (!isPureStopwatch) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = badgeColor
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            val nextBangMs = (state.phaseDurationMs - state.phaseElapsedMs).coerceAtLeast(0L)
+            val limitText = when (cfg.limitMode) {
+                LimitMode.COUNT -> "Target: ${cfg.targetCount} cycles"
+                LimitMode.TOTAL_TIME -> "Total Limit: ${cfg.targetTotalMinutes}m (Elapsed ${TimerService.formatMs(state.totalElapsedMs)})"
+                LimitMode.INFINITE -> "Elapsed: ${TimerService.formatMs(state.totalElapsedMs)} • ∞"
+            }
+
+            if (!isPureStopwatch && cfg.displayMode == DisplayMode.STOPWATCH) {
+                Text(
+                    text = "Next Bang in ${TimerService.formatMs(nextBangMs)} • Cycle #${state.currentCycle}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color(0xFF38BDF8)
+                )
+                Spacer(Modifier.height(4.dp))
+            }
+
+            Text(
+                text = limitText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(Modifier.height(4.dp))
+
+            Text(
+                text = "Active ${cfg.activeMinutes}m ${cfg.activeSeconds}s  •  Rest ${cfg.restMinutes}m ${cfg.restSeconds}s",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            // In-memory Smart Pace Summary (shows when at least 1 active cycle completes/skips)
+            val pace = state.paceSummary
+            if (!isPureStopwatch && pace.completedActiveCycles > 0) {
+                Spacer(Modifier.height(16.dp))
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (state.phase == Phase.COMPLETED) "Session Pace Summary" else "Live Pace Summary",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color(0xFF38BDF8)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            PaceStat("Cycles", "${pace.completedActiveCycles}")
+                            PaceStat("Avg Pace", TimerService.formatSecDecimal(pace.avgCycleMs))
+                            PaceStat("Fastest", pace.fastestCycleMs?.let { TimerService.formatSecDecimal(it) } ?: "-")
+                            PaceStat("Beat / Bang", "${pace.earlySkips} / ${pace.bangs}")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Action Controls
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = { TimerService.sendAction(context, TimerService.ACTION_RESET) },
+                modifier = Modifier.height(54.dp),
+                enabled = state.phase != Phase.IDLE
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = "Reset")
+                Spacer(Modifier.width(6.dp))
+                Text("Reset")
+            }
+
+            Button(
+                onClick = {
+                    val action = if (state.isRunning) TimerService.ACTION_PAUSE
+                    else TimerService.ACTION_START_OR_RESUME
+                    TimerService.sendAction(context, action)
+                },
+                modifier = Modifier
+                    .height(62.dp)
+                    .width(138.dp),
+                shape = RoundedCornerShape(32.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (state.isRunning) Color(0xFFFFA726) else Color(0xFF0284C7)
+                )
+            ) {
+                if (!state.isRunning) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    text = if (state.isRunning) "Pause" else if (state.phase == Phase.IDLE || state.phase == Phase.COMPLETED) "Start" else "Resume",
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(
-                        selected = cfg.displayMode == DisplayMode.STOPWATCH,
-                        onClick = onToggleDisplay,
-                        label = {
-                            Text(
-                                if (cfg.displayMode == DisplayMode.STOPWATCH) "↑ Count Up" else "↓ Count Down",
-                                fontSize = 12.sp
-                            )
-                        }
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
-                }
             }
 
-            // Quick Presets (when idle)
-            if (state.phase == Phase.IDLE || state.phase == Phase.COMPLETED) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PresetChip("Exam 36s / 25m") {
-                        onApplyPreset(
-                            cfg.copy(
-                                activeMinutes = 0, activeSeconds = 36,
-                                restMinutes = 0, restSeconds = 0,
-                                limitMode = LimitMode.TOTAL_TIME, targetTotalMinutes = 25,
-                                displayMode = DisplayMode.COUNTDOWN
-                            )
-                        )
-                    }
-                    PresetChip("Mock 2m ∞") {
-                        onApplyPreset(
-                            cfg.copy(
-                                activeMinutes = 2, activeSeconds = 0,
-                                restMinutes = 0, restSeconds = 0,
-                                limitMode = LimitMode.INFINITE,
-                                displayMode = DisplayMode.STOPWATCH
-                            )
-                        )
-                    }
-                    PresetChip("Gym 5m + 2m") {
-                        onApplyPreset(
-                            cfg.copy(
-                                activeMinutes = 5, activeSeconds = 0,
-                                restMinutes = 2, restSeconds = 0,
-                                limitMode = LimitMode.COUNT, targetCount = 5,
-                                displayMode = DisplayMode.COUNTDOWN
-                            )
-                        )
-                    }
-                    PresetChip("Stopwatch") {
-                        onApplyPreset(
-                            cfg.copy(
-                                activeMinutes = 0, activeSeconds = 0,
-                                restMinutes = 0, restSeconds = 0,
-                                limitMode = LimitMode.INFINITE,
-                                displayMode = DisplayMode.STOPWATCH
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Center Clock Area
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
+            OutlinedButton(
+                onClick = { TimerService.sendAction(context, TimerService.ACTION_SKIP) },
+                modifier = Modifier.height(54.dp),
+                enabled = (state.phase == Phase.ACTIVE || state.phase == Phase.REST) && !isPureStopwatch
             ) {
-                Surface(
-                    color = badgeColor.copy(alpha = 0.2f),
-                    shape = RoundedCornerShape(50),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, badgeColor)
-                ) {
-                    Text(
-                        text = phaseBadgeText,
-                        color = badgeColor,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                Text(
-                    text = mainTimeText,
-                    fontSize = 72.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    letterSpacing = (-2).sp
-                )
-
-                if (!isPureStopwatch) {
-                    Spacer(Modifier.height(12.dp))
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth(0.85f)
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                        color = badgeColor
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                // Sub-info line
-                val nextBangMs = (state.phaseDurationMs - state.phaseElapsedMs).coerceAtLeast(0L)
-                val limitText = when (cfg.limitMode) {
-                    LimitMode.COUNT -> "Target: ${cfg.targetCount} cycles"
-                    LimitMode.TOTAL_TIME -> "Total Limit: ${cfg.targetTotalMinutes}m (Elapsed ${TimerService.formatMs(state.totalElapsedMs)})"
-                    LimitMode.INFINITE -> "Elapsed: ${TimerService.formatMs(state.totalElapsedMs)} • ∞"
-                }
-
-                if (!isPureStopwatch && cfg.displayMode == DisplayMode.STOPWATCH) {
-                    Text(
-                        text = "Next Bang in ${TimerService.formatMs(nextBangMs)} • Cycle #${state.currentCycle}",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.height(4.dp))
-                }
-
-                Text(
-                    text = limitText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                Text(
-                    text = "Active ${cfg.activeMinutes}m ${cfg.activeSeconds}s  •  Rest ${cfg.restMinutes}m ${cfg.restSeconds}s",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            // Bottom Controls
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = { TimerService.sendAction(context, TimerService.ACTION_RESET) },
-                    modifier = Modifier.height(56.dp),
-                    enabled = state.phase != Phase.IDLE
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Reset")
-                    Spacer(Modifier.width(6.dp))
-                    Text("Reset")
-                }
-
-                Button(
-                    onClick = {
-                        val action = if (state.isRunning) TimerService.ACTION_PAUSE
-                        else TimerService.ACTION_START_OR_RESUME
-                        TimerService.sendAction(context, action)
-                    },
-                    modifier = Modifier
-                        .height(64.dp)
-                        .width(140.dp),
-                    shape = RoundedCornerShape(32.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.isRunning) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary
-                    )
-                ) {
-                    if (!state.isRunning) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(
-                        text = if (state.isRunning) "Pause" else if (state.phase == Phase.IDLE || state.phase == Phase.COMPLETED) "Start" else "Resume",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = { TimerService.sendAction(context, TimerService.ACTION_SKIP) },
-                    modifier = Modifier.height(56.dp),
-                    enabled = (state.phase == Phase.ACTIVE || state.phase == Phase.REST) && !isPureStopwatch
-                ) {
-                    Text("Skip ⏭")
-                }
+                Text("Skip ⏭")
             }
         }
     }
 }
 
 @Composable
-fun PresetChip(label: String, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-        )
+fun PaceStat(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-fun SettingsScreen(
+fun SetupTab(
     config: TimerConfig,
     onSave: (TimerConfig) -> Unit,
-    onCancel: () -> Unit,
-    onTestAlert: (TimerConfig) -> Unit
+    onSaveAndGo: (TimerConfig) -> Unit,
+    onTestAlert: (TimerConfig) -> Unit,
+    onSavePreset: (String, TimerConfig) -> Unit
 ) {
     val context = LocalContext.current
 
-    var activeMin by remember { mutableStateOf(config.activeMinutes.toString()) }
-    var activeSec by remember { mutableStateOf(config.activeSeconds.toString()) }
-    var restMin by remember { mutableStateOf(config.restMinutes.toString()) }
-    var restSec by remember { mutableStateOf(config.restSeconds.toString()) }
-    var limitMode by remember { mutableStateOf(config.limitMode) }
-    var targetCount by remember { mutableStateOf(config.targetCount.toString()) }
-    var targetTotalMin by remember { mutableStateOf(config.targetTotalMinutes.toString()) }
-    var soundOption by remember { mutableStateOf(config.soundOption) }
-    var musicUri by remember { mutableStateOf(config.musicUri) }
-    var musicClipSec by remember { mutableStateOf(config.musicClipSeconds.toFloat()) }
-    var vibrate by remember { mutableStateOf(config.vibrateEnabled) }
-    var flash by remember { mutableStateOf(config.flashEnabled) }
-    var boost by remember { mutableStateOf(config.boostBrightness) }
-    var activeColor by remember { mutableStateOf(config.activeFlashColor) }
-    var restColor by remember { mutableStateOf(config.restFlashColor) }
-    var flashDuration by remember { mutableStateOf(config.flashDurationMs.toFloat()) }
+    var activeMin by remember(config) { mutableStateOf(config.activeMinutes.toString()) }
+    var activeSec by remember(config) { mutableStateOf(config.activeSeconds.toString()) }
+    var restMin by remember(config) { mutableStateOf(config.restMinutes.toString()) }
+    var restSec by remember(config) { mutableStateOf(config.restSeconds.toString()) }
+    var limitMode by remember(config) { mutableStateOf(config.limitMode) }
+    var targetCount by remember(config) { mutableStateOf(config.targetCount.toString()) }
+    var targetTotalMin by remember(config) { mutableStateOf(config.targetTotalMinutes.toString()) }
+    var soundOption by remember(config) { mutableStateOf(config.soundOption) }
+    var musicUri by remember(config) { mutableStateOf(config.musicUri) }
+    var musicClipSec by remember(config) { mutableStateOf(config.musicClipSeconds.toFloat()) }
+    var vibrate by remember(config) { mutableStateOf(config.vibrateEnabled) }
+    var flash by remember(config) { mutableStateOf(config.flashEnabled) }
+    var boost by remember(config) { mutableStateOf(config.boostBrightness) }
+    var activeColor by remember(config) { mutableStateOf(config.activeFlashColor) }
+    var restColor by remember(config) { mutableStateOf(config.restFlashColor) }
+    var flashDuration by remember(config) { mutableStateOf(config.flashDurationMs.toFloat()) }
+    var backFlash by remember(config) { mutableStateOf(config.backFlashEnabled) }
+    var backFlashDur by remember(config) { mutableStateOf(config.backFlashDurationMs.toFloat()) }
+
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("") }
+
+    fun buildConfig(): TimerConfig = config.copy(
+        activeMinutes = activeMin.toIntOrNull()?.coerceIn(0, 999) ?: 0,
+        activeSeconds = activeSec.toIntOrNull()?.coerceIn(0, 59) ?: 0,
+        restMinutes = restMin.toIntOrNull()?.coerceIn(0, 999) ?: 0,
+        restSeconds = restSec.toIntOrNull()?.coerceIn(0, 59) ?: 0,
+        limitMode = limitMode,
+        targetCount = targetCount.toIntOrNull()?.coerceIn(1, 9999) ?: 10,
+        targetTotalMinutes = targetTotalMin.toIntOrNull()?.coerceIn(1, 9999) ?: 25,
+        soundOption = soundOption,
+        musicUri = musicUri,
+        musicClipSeconds = musicClipSec.toInt().coerceIn(1, 15),
+        vibrateEnabled = vibrate,
+        flashEnabled = flash,
+        boostBrightness = boost,
+        activeFlashColor = activeColor,
+        restFlashColor = restColor,
+        flashDurationMs = flashDuration.toLong(),
+        backFlashEnabled = backFlash,
+        backFlashDurationMs = backFlashDur.toLong()
+    )
+
+    // Auto-save edits if user taps another top tab directly
+    DisposableEffect(Unit) {
+        onDispose { onSave(buildConfig()) }
+    }
 
     val audioPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -502,194 +570,362 @@ fun SettingsScreen(
         }
     }
 
-    fun buildConfig(): TimerConfig {
-        return config.copy(
-            activeMinutes = activeMin.toIntOrNull()?.coerceIn(0, 999) ?: 0,
-            activeSeconds = activeSec.toIntOrNull()?.coerceIn(0, 59) ?: 0,
-            restMinutes = restMin.toIntOrNull()?.coerceIn(0, 999) ?: 0,
-            restSeconds = restSec.toIntOrNull()?.coerceIn(0, 59) ?: 0,
-            limitMode = limitMode,
-            targetCount = targetCount.toIntOrNull()?.coerceIn(1, 9999) ?: 10,
-            targetTotalMinutes = targetTotalMin.toIntOrNull()?.coerceIn(1, 9999) ?: 25,
-            soundOption = soundOption,
-            musicUri = musicUri,
-            musicClipSeconds = musicClipSec.toInt().coerceIn(1, 15),
-            vibrateEnabled = vibrate,
-            flashEnabled = flash,
-            boostBrightness = boost,
-            activeFlashColor = activeColor,
-            restFlashColor = restColor,
-            flashDurationMs = flashDuration.toLong()
-        )
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        backFlash = granted
     }
 
     val colorChoices = listOf(
-        0xFFFF1744L, // Red
-        0xFFFFAB00L, // Amber
-        0xFF00E676L, // Green
-        0xFF00E5FFL, // Cyan
-        0xFF2979FFL, // Blue
-        0xFFD500F9L, // Purple
-        0xFFFFFFFFL  // White
+        0xFFFF1744L, 0xFFFFAB00L, 0xFF00E676L,
+        0xFF00E5FFL, 0xFF2979FFL, 0xFFD500F9L, 0xFFFFFFFFL
     )
 
-    Scaffold { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. Durations
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("1. Interval Durations (0m 0s = Pure Stopwatch)", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    NumberField("Active Min", activeMin, { activeMin = it }, Modifier.weight(1f))
+                    NumberField("Active Sec", activeSec, { activeSec = it }, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    NumberField("Rest Min", restMin, { restMin = it }, Modifier.weight(1f))
+                    NumberField("Rest Sec", restSec, { restSec = it }, Modifier.weight(1f))
+                }
+            }
+        }
+
+        // 2. Limit
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("2. Session Stop Limit", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = limitMode == LimitMode.COUNT,
+                        onClick = { limitMode = LimitMode.COUNT },
+                        label = { Text("Cycles") }
+                    )
+                    FilterChip(
+                        selected = limitMode == LimitMode.TOTAL_TIME,
+                        onClick = { limitMode = LimitMode.TOTAL_TIME },
+                        label = { Text("Total Mins") }
+                    )
+                    FilterChip(
+                        selected = limitMode == LimitMode.INFINITE,
+                        onClick = { limitMode = LimitMode.INFINITE },
+                        label = { Text("Infinite ∞") }
+                    )
+                }
+
+                if (limitMode == LimitMode.COUNT) {
+                    NumberField("Total Cycles / Sets", targetCount, { targetCount = it }, Modifier.fillMaxWidth())
+                } else if (limitMode == LimitMode.TOTAL_TIME) {
+                    NumberField("Total Practice Minutes (e.g. 25)", targetTotalMin, { targetTotalMin = it }, Modifier.fillMaxWidth())
+                }
+            }
+        }
+
+        // 3. Sound & Vibration
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("3. Sound & Vibration", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SoundOption.entries.forEach { opt ->
+                        FilterChip(
+                            selected = soundOption == opt,
+                            onClick = { soundOption = opt },
+                            label = { Text(opt.name.lowercase().replaceFirstChar { it.uppercase() }, fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                if (soundOption == SoundOption.MUSIC) {
+                    OutlinedButton(
+                        onClick = { audioPicker.launch(arrayOf("audio/*")) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (musicUri == null) "Pick Music / Sound File" else "Change Music File (Selected ✓)")
+                    }
+                    Text("Music Clip Length: ${musicClipSec.toInt()} sec", fontSize = 13.sp)
+                    Slider(
+                        value = musicClipSec,
+                        onValueChange = { musicClipSec = it },
+                        valueRange = 1f..10f,
+                        steps = 8
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Vibration Alert")
+                    Switch(checked = vibrate, onCheckedChange = { vibrate = it })
+                }
+            }
+        }
+
+        // 4. Screen Flash & Back Camera Flash
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("4. Screen Color Flash", fontWeight = FontWeight.SemiBold)
+                    Switch(checked = flash, onCheckedChange = { flash = it })
+                }
+
+                if (flash) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Max Brightness on Flash")
+                        Switch(checked = boost, onCheckedChange = { boost = it })
+                    }
+                    Text("Active End Flash Color:", fontSize = 13.sp)
+                    ColorRow(colorChoices, activeColor) { activeColor = it }
+                    Text("Rest End Flash Color:", fontSize = 13.sp)
+                    ColorRow(colorChoices, restColor) { restColor = it }
+                    Text("Screen Flash Duration: ${flashDuration.toInt()} ms", fontSize = 13.sp)
+                    Slider(
+                        value = flashDuration,
+                        onValueChange = { flashDuration = it },
+                        valueRange = 300f..2000f
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("5. Back Camera LED Flash", fontWeight = FontWeight.SemiBold)
+                        Text("Blinks rear torch even if screen faces down", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = backFlash,
+                        onCheckedChange = { wantOn ->
+                            if (wantOn) {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    backFlash = true
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            } else {
+                                backFlash = false
+                            }
+                        }
+                    )
+                }
+
+                if (backFlash) {
+                    Text("Back LED Flash Duration: ${backFlashDur.toInt()} ms", fontSize = 13.sp)
+                    Slider(
+                        value = backFlashDur,
+                        onValueChange = { backFlashDur = it },
+                        valueRange = 150f..1000f
+                    )
+                }
+            }
+        }
+
+        OutlinedButton(
+            onClick = { onTestAlert(buildConfig()) },
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = onCancel) { Text("Cancel") }
-                Text("Timer Setup", fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Button(onClick = { onSave(buildConfig()) }) {
-                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Save")
-                }
-            }
+            Text("⚡ Test Flash + Back LED + Sound + Vibrate")
+        }
 
-            // Active & Rest Intervals
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("1. Interval Durations (0m 0s = Pure Stopwatch)", fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        NumberField("Active Min", activeMin, { activeMin = it }, Modifier.weight(1f))
-                        NumberField("Active Sec", activeSec, { activeSec = it }, Modifier.weight(1f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        NumberField("Rest Min", restMin, { restMin = it }, Modifier.weight(1f))
-                        NumberField("Rest Sec", restSec, { restSec = it }, Modifier.weight(1f))
-                    }
-                }
-            }
-
-            // Session Limit
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("2. Session Stop Limit", fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = limitMode == LimitMode.COUNT,
-                            onClick = { limitMode = LimitMode.COUNT },
-                            label = { Text("Cycles") }
-                        )
-                        FilterChip(
-                            selected = limitMode == LimitMode.TOTAL_TIME,
-                            onClick = { limitMode = LimitMode.TOTAL_TIME },
-                            label = { Text("Total Mins") }
-                        )
-                        FilterChip(
-                            selected = limitMode == LimitMode.INFINITE,
-                            onClick = { limitMode = LimitMode.INFINITE },
-                            label = { Text("Infinite ∞") }
-                        )
-                    }
-
-                    if (limitMode == LimitMode.COUNT) {
-                        NumberField("Total Cycles / Sets", targetCount, { targetCount = it }, Modifier.fillMaxWidth())
-                    } else if (limitMode == LimitMode.TOTAL_TIME) {
-                        NumberField("Total Practice Minutes (e.g. 25)", targetTotalMin, { targetTotalMin = it }, Modifier.fillMaxWidth())
-                    }
-                }
-            }
-
-            // Sound & Vibration
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("3. Sound & Vibration", fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SoundOption.entries.forEach { opt ->
-                            FilterChip(
-                                selected = soundOption == opt,
-                                onClick = { soundOption = opt },
-                                label = { Text(opt.name.lowercase().replaceFirstChar { it.uppercase() }, fontSize = 12.sp) }
-                            )
-                        }
-                    }
-
-                    if (soundOption == SoundOption.MUSIC) {
-                        OutlinedButton(
-                            onClick = { audioPicker.launch(arrayOf("audio/*")) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (musicUri == null) "Pick Music / Sound File" else "Change Music File (Selected ✓)")
-                        }
-                        Text("Music Clip Length: ${musicClipSec.toInt()} sec", fontSize = 13.sp)
-                        Slider(
-                            value = musicClipSec,
-                            onValueChange = { musicClipSec = it },
-                            valueRange = 1f..10f,
-                            steps = 8
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Vibration Alert")
-                        Switch(checked = vibrate, onCheckedChange = { vibrate = it })
-                    }
-                }
-            }
-
-            // Flash & Brightness
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("4. Screen Color Flash", fontWeight = FontWeight.SemiBold)
-                        Switch(checked = flash, onCheckedChange = { flash = it })
-                    }
-
-                    if (flash) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Max Screen Brightness on Flash")
-                            Switch(checked = boost, onCheckedChange = { boost = it })
-                        }
-
-                        Text("Active End Flash Color:", fontSize = 13.sp)
-                        ColorRow(colorChoices, activeColor) { activeColor = it }
-
-                        Text("Rest End Flash Color:", fontSize = 13.sp)
-                        ColorRow(colorChoices, restColor) { restColor = it }
-
-                        Text("Flash Duration: ${flashDuration.toInt()} ms", fontSize = 13.sp)
-                        Slider(
-                            value = flashDuration,
-                            onValueChange = { flashDuration = it },
-                            valueRange = 300f..2000f
-                        )
-                    }
-                }
-            }
-
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
-                onClick = { onTestAlert(buildConfig()) },
-                modifier = Modifier.fillMaxWidth()
+                onClick = {
+                    presetName = ""
+                    showSaveDialog = true
+                },
+                modifier = Modifier.weight(1f)
             ) {
-                Text("⚡ Test Flash + Sound + Vibration")
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Save Preset")
             }
 
-            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = { onSaveAndGo(buildConfig()) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Apply & Go")
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+    }
+
+    if (showSaveDialog) {
+        SavePresetDialog(
+            name = presetName,
+            onNameChange = { presetName = it },
+            onConfirm = {
+                onSavePreset(presetName, buildConfig())
+                showSaveDialog = false
+            },
+            onDismiss = { showSaveDialog = false }
+        )
+    }
+}
+
+@Composable
+fun PresetsTab(
+    presets: List<SavedPreset>,
+    currentConfig: TimerConfig,
+    onSelectPreset: (SavedPreset) -> Unit,
+    onSaveCurrentAsPreset: (String) -> Unit,
+    onDeletePreset: (String) -> Unit
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Button(
+            onClick = {
+                presetName = ""
+                showDialog = true
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("Save Current Setup as Preset")
+        }
+
+        Text(
+            text = "Tap any preset to load it and jump to Timer:",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        presets.forEach { item ->
+            val c = item.config
+            val summary = buildString {
+                if (c.activeDurationMs <= 0L) {
+                    append("Pure Stopwatch")
+                } else {
+                    append("Active ${c.activeMinutes}m ${c.activeSeconds}s")
+                    if (c.restDurationMs > 0L) append(" • Rest ${c.restMinutes}m ${c.restSeconds}s")
+                }
+                append(" • ")
+                append(
+                    when (c.limitMode) {
+                        LimitMode.COUNT -> "${c.targetCount} cycles"
+                        LimitMode.TOTAL_TIME -> "${c.targetTotalMinutes}m total"
+                        LimitMode.INFINITE -> "∞"
+                    }
+                )
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectPreset(item) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.name,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = summary,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { onDeletePreset(item.id) }) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "Delete preset",
+                            tint = Color(0xFFEF5350)
+                        )
+                    }
+                }
+            }
         }
     }
+
+    if (showDialog) {
+        SavePresetDialog(
+            name = presetName,
+            onNameChange = { presetName = it },
+            onConfirm = {
+                onSaveCurrentAsPreset(presetName)
+                showDialog = false
+            },
+            onDismiss = { showDialog = false }
+        )
+    }
+}
+
+@Composable
+fun SavePresetDialog(
+    name: String,
+    onNameChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save Custom Preset") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = onNameChange,
+                label = { Text("Preset Name (e.g. SSC Quant 36s)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(onClick = onConfirm) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
