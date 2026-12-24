@@ -11,6 +11,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Generate App Icons from logo.svg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin fonts-liberation
+          python3 - <<'EOF'
+          with open("logo.svg", "r") as f:
+              svg = f.read()
+          lines = [line for line in svg.splitlines() if "BG_REMOVE" not in line]
+          fg = "\n".join(lines)
+          fg = fg.replace("<!-- FG_START -->", '<g transform="translate(82,82) scale(0.68)">')
+          fg = fg.replace("<!-- FG_END -->", "</g>")
+          with open("logo_fg.svg", "w") as f:
+              f.write(fg)
+          EOF
+          for pair in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
+            IFS=":" read -r dens leg fg <<< "$pair"
+            mkdir -p "app/src/main/res/mipmap-$dens"
+            rsvg-convert -w "$leg" -h "$leg" logo.svg -o "app/src/main/res/mipmap-$dens/ic_launcher.png"
+            rsvg-convert -w "$fg" -h "$fg" logo_fg.svg -o "app/src/main/res/mipmap-$dens/ic_launcher_foreground.png"
+          done
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -28,5 +49,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: FlashTimer-APK
+          name: CBTpace-APK
           path: app/build/outputs/apk/debug/app-debug.apk
